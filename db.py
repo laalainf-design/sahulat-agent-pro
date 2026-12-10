@@ -6,23 +6,28 @@ from pathlib import Path
 DB_PATH = Path(__file__).parent / "sahulat.db"
 
 
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS messages(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT, role TEXT, text TEXT, time TEXT);
+CREATE TABLE IF NOT EXISTS tool_calls(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT, tool TEXT, args TEXT, result TEXT, ok INTEGER, time TEXT);
+CREATE TABLE IF NOT EXISTS bookings(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, customer_name TEXT, provider_id TEXT, slot TEXT, status TEXT, time TEXT);
+CREATE TABLE IF NOT EXISTS tickets(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, booking_id TEXT, issue TEXT, priority TEXT, status TEXT, time TEXT);
+"""
+
+
 def connect():
-    return sqlite3.connect(DB_PATH)
+    """Open the database. The tables are created if they are missing (even if sahulat.db was deleted)."""
+    con = sqlite3.connect(DB_PATH)
+    con.executescript(SCHEMA)
+    return con
 
 
 def init_db():
-    """Create the 4 tables if they do not exist yet."""
-    with connect() as con:
-        con.executescript("""
-        CREATE TABLE IF NOT EXISTS messages(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT, role TEXT, text TEXT, time TEXT);
-        CREATE TABLE IF NOT EXISTS tool_calls(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT, tool TEXT, args TEXT, result TEXT, ok INTEGER, time TEXT);
-        CREATE TABLE IF NOT EXISTS bookings(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, customer_name TEXT, provider_id TEXT, slot TEXT, status TEXT, time TEXT);
-        CREATE TABLE IF NOT EXISTS tickets(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, booking_id TEXT, issue TEXT, priority TEXT, status TEXT, time TEXT);
-        """)
+    """Make sure the database file and its 4 tables exist."""
+    connect().close()
 
 
 def now():

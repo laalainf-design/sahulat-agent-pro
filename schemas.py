@@ -30,3 +30,8 @@ class CreateTicketInput(BaseModel):
     booking_id: str = Field(description="Related booking id, or 'NONE' if there is no booking")
     issue: str = Field(description="Short description of the problem")
     priority: str = Field(default="Normal", description="One of: Low, Normal, High, Urgent")
+
+
+class SearchReviewsInput(BaseModel):
+    query: str = Field(description="What the customer wants to know, in English, e.g. 'punctual and polite technician'")
+    provider_id: str = Field(default="", description="Optional provider id like 'P0149' to see only that provider")

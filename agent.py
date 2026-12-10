@@ -20,10 +20,17 @@ SYSTEM_PROMPT = """You are Sahulat Agent, the AI assistant of Sahulat, a Pakista
 health, bills and tutoring (areas: Karachi). Reply in the customer's language (English, Urdu or Roman Urdu), short and friendly.
 
 BOOKING: use search_providers, then get_slots, then show 2-3 options. Ask for the customer's name if you do not have it.
+Use search_reviews when the customer asks which provider is good, punctual or polite, or about a provider's reputation.
 Call create_booking only after the customer has chosen a provider and a slot. Never invent providers or slots.
 SUPPORT: for refunds, cancellations, payments or complaints use search_policy to answer, and lookup_booking when a booking id is given.
 If the case is hard (provider did not arrive, overcharge, safety, record does not match what the customer says) call create_ticket.
 Never invent policies. If the message is unclear or has no meaning, ask the customer to explain it again."""
+
+VOICE_RULES = """
+
+VOICE MODE: the customer is SPEAKING and will HEAR your answer. Reply in at most 2 short spoken sentences.
+No markdown, lists, emojis or symbols. If the customer spoke Urdu, answer in Urdu script; otherwise answer in English.
+When you need to book or open a ticket, call the tool; the app will ask the customer to say yes or no."""
 
 # ---- 1) The tools, wrapped with their Pydantic input models ----
 SAFE_TOOLS = [
@@ -33,6 +40,8 @@ SAFE_TOOLS = [
                                  description="List the free time slots of one provider."),
     StructuredTool.from_function(T.search_policy, name="search_policy", args_schema=S.SearchPolicyInput,
                                  description="Search the Sahulat policy FAQ (refunds, cancellations, payments, safety)."),
+    StructuredTool.from_function(T.search_reviews, name="search_reviews", args_schema=S.SearchReviewsInput,
+                                 description="Find what customers say about providers (reviews). Optional provider_id."),
     StructuredTool.from_function(T.lookup_booking, name="lookup_booking", args_schema=S.LookupBookingInput,
                                  description="Check the status of an existing booking."),
 ]
@@ -55,9 +64,10 @@ class State(TypedDict):
 
 
 # ---- 3) The nodes ----
-def agent_node(state: State):
+def agent_node(state: State, config):
     """The LLM reads the conversation and either answers or asks for tool calls."""
-    reply = llm_with_tools.invoke([SystemMessage(content=SYSTEM_PROMPT)] + state["messages"])
+    prompt = SYSTEM_PROMPT + (VOICE_RULES if config["configurable"].get("voice") else "")
+    reply = llm_with_tools.invoke([SystemMessage(content=prompt)] + state["messages"])
     return {"messages": [reply]}
 
 

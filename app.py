@@ -22,6 +22,7 @@ except Exception:
 
 try:
     from agent import graph
+    from voice_agent import LANGUAGES, decide, pending_calls, voice_turn
     from db import DB_PATH, save_message
 except Exception as e:  # e.g. missing GROQ_API_KEY
     st.error(f"Setup problem: {e}\n\nCheck that GROQ_API_KEY is set in your .env file (or Streamlit Secrets).")
@@ -50,6 +51,16 @@ st.markdown("""
 .stat {background:white; border:1px solid #E3EAE8; border-radius:12px; padding:8px 10px; text-align:center;}
 .stat b {display:block; font-size:1.4rem; color:#0F766E;}
 .stat span {font-size:.72rem; color:#5B7470;}
+@keyframes pulse {0%{box-shadow:0 0 0 0 rgba(20,184,166,.45)} 70%{box-shadow:0 0 0 38px rgba(20,184,166,0)} 100%{box-shadow:0 0 0 0 rgba(20,184,166,0)}}
+@keyframes eq {0%,100%{height:6px} 50%{height:26px}}
+.orb-wrap {display:flex; flex-direction:column; align-items:center; margin:4px 0 12px;}
+.orb {width:110px; height:110px; border-radius:50%; animation:pulse 2.4s infinite;
+      background:radial-gradient(circle at 30% 30%,#99F6E4,#14B8A6 45%,#0F766E 80%);}
+.orb-text {margin-top:14px; color:#0F766E; font-weight:600; text-align:center;}
+.eq {display:flex; gap:4px; align-items:flex-end; height:28px; justify-content:center; margin:6px 0;}
+.eq span {width:5px; background:#14B8A6; border-radius:3px; animation:eq 1s ease-in-out infinite;}
+.eq span:nth-child(2){animation-delay:.12s} .eq span:nth-child(3){animation-delay:.24s}
+.eq span:nth-child(4){animation-delay:.36s} .eq span:nth-child(5){animation-delay:.48s}
 div[data-testid="stChatMessage"] {background: white; border:1px solid #E3EAE8; border-radius:14px;}
 </style>
 """, unsafe_allow_html=True)
@@ -115,6 +126,9 @@ if "queued" not in st.session_state:
     st.session_state.queued = None
 if "notice" not in st.session_state:
     st.session_state.notice = None
+for _key, _default in (("mic_n", 0), ("voice_log", []), ("last_audio", b""), ("play", False), ("voice_warning", None)):
+    if _key not in st.session_state:
+        st.session_state[_key] = _default
 
 config = {"configurable": {"thread_id": st.session_state.thread_id}}
 snapshot = graph.get_state(config)
@@ -128,6 +142,7 @@ with st.sidebar:
     if st.button("➕ New chat", width="stretch"):
         st.session_state.thread_id = str(uuid.uuid4())
         st.session_state.notice = None
+        st.session_state.voice_log, st.session_state.last_audio, st.session_state.voice_warning = [], b"", None
         st.rerun()
     st.markdown("**Try an example**")
     for label, text in EXAMPLES:
@@ -152,7 +167,7 @@ st.markdown("""
   <p>Book a provider or get support. Just tell me what you need.</p>
   <p dir="rtl" style="font-size:1.1rem;margin-top:2px">گھر کی ہر ضرورت، ایک ایپ میں</p>
   <span class="pill">🔧 Real tool calls</span><span class="pill">🛡️ Human approval</span>
-  <span class="pill">🗂️ Saved history</span><span class="pill">🌐 Urdu · Roman Urdu · English</span>
+  <span class="pill">🎙️ Voice agent</span><span class="pill">🗂️ Saved history</span><span class="pill">🌐 Urdu · Roman Urdu · English</span>
 </div>
 """, unsafe_allow_html=True)
 
@@ -173,7 +188,7 @@ if prompt:
         st.rerun()
 
 # ------------------------------------------------------------------ tabs
-tab_chat, tab_hist, tab_arch = st.tabs(["💬 Chat", "🗂️ History", "🧩 Architecture"])
+tab_chat, tab_voice, tab_hist, tab_arch = st.tabs(["💬 Chat", "🎙️ Voice", "🗂️ History", "🧩 Architecture"])
 
 with tab_chat:
     left, right = st.columns([3, 2], gap="large")
@@ -233,6 +248,64 @@ with tab_chat:
                             unsafe_allow_html=True)
         if steps == 0:
             st.info("No tool calls yet. Ask for a booking or support and watch the agent work.")
+
+with tab_voice:
+    sid = st.session_state.thread_id
+
+    def add_voice_result(out):
+        """Show the result of one voice turn: transcript, reply, audio, warning."""
+        if out["transcript"]:
+            st.session_state.voice_log.append(("user", out["transcript"]))
+        if out["reply"]:
+            st.session_state.voice_log.append(("agent", out["reply"]))
+        st.session_state.voice_warning = out["warning"]
+        st.session_state.last_audio = out["audio"]
+        st.session_state.play = bool(out["audio"])
+
+    st.markdown("""<div class="orb-wrap"><div class="orb"></div>
+        <div class="orb-text">Tap the mic and talk to me.<br>I understand English and اردو, and I answer out loud.</div></div>""",
+                unsafe_allow_html=True)
+    v1, v2, v3 = st.columns(3)
+    lang_label = v1.selectbox("I will speak", list(LANGUAGES), key="v_lang")
+    gender = v2.radio("Agent voice", ["female", "male"], horizontal=True, key="v_gender")
+    autoplay = v3.toggle("Play answer automatically", value=True, key="v_auto")
+
+    audio = st.audio_input("🎤 Tap to record, tap again to send", key=f"mic_{st.session_state.mic_n}")
+    if audio is not None:
+        with st.spinner("Listening and thinking..."):
+            add_voice_result(voice_turn(sid, audio.getvalue(), LANGUAGES[lang_label], gender))
+        st.session_state.mic_n += 1          # a fresh, empty microphone for the next question
+        st.rerun()
+
+    if st.session_state.voice_warning:
+        st.warning(st.session_state.voice_warning, icon="🎙️")
+
+    waiting = pending_calls(sid)
+    if waiting:                              # the agent asked "yes or no?"
+        st.markdown('<div class="approve"><h4>🛡️ Waiting for your answer</h4>Say <b>"yes"</b> / <b>"haan"</b> to confirm, '
+                    '<b>"no"</b> / <b>"nahi"</b> to cancel, or tap a button.</div>', unsafe_allow_html=True)
+        y, n = st.columns(2)
+        if y.button("✅ Yes, confirm", key="v_yes", width="stretch", type="primary"):
+            add_voice_result(decide(sid, True, gender))
+            st.rerun()
+        if n.button("❌ No, cancel", key="v_no", width="stretch"):
+            add_voice_result(decide(sid, False, gender))
+            st.rerun()
+
+    if st.session_state.last_audio:
+        st.markdown('<div class="eq"><span></span><span></span><span></span><span></span><span></span></div>',
+                    unsafe_allow_html=True)
+        st.audio(st.session_state.last_audio, format="audio/mp3", autoplay=autoplay and st.session_state.play)
+        st.session_state.play = False        # play automatically only once
+
+    for who, text in st.session_state.voice_log:
+        with st.chat_message("user" if who == "user" else "assistant", avatar="🧑" if who == "user" else "🟢"):
+            st.write(text)
+
+    with st.expander("💡 Things you can say"):
+        st.markdown("- *\"I need an AC repair in DHA, my name is Ayesha\"*\n- *\"مجھے کل کلفٹن میں الیکٹریشن چاہیے\"*\n"
+                    "- *\"My plumber did not come, booking B001995\"*\n- *\"What is your refund policy?\"*\n"
+                    "- Then answer the confirmation with *\"yes\"* or *\"haan\"*.")
 
 with tab_hist:
     st.markdown("#### Saved bookings")

@@ -88,7 +88,7 @@ _lookup_xlsx = pd.read_excel(DATA / "bookings_lookup.xlsx")      # has refund_el
 _bookings_csv = pd.read_csv(DATA / "bookings.csv")               # all 8073 bookings
 
 
-def search_policy(query: str) -> dict:
+def search_policy_keyword(query: str) -> dict:
     """Find the policy lines that best match the customer's question (keyword match)."""
     words = {w for w in re.findall(r"[a-z]+", query.lower()) if len(w) > 2}
     scored = []
@@ -141,3 +141,23 @@ def create_ticket(booking_id: str, issue: str, priority: str = "Normal") -> dict
     csv_path = Path(__file__).parent / "tickets.csv"
     new_row.to_csv(csv_path, mode="a", header=not csv_path.exists(), index=False)
     return {"ok": True, "ticket_id": ticket_id, "priority": priority, "status": "Open"}
+
+
+# ---------------- RAG TOOLS ----------------
+import rag
+
+
+def search_policy(query: str) -> dict:
+    """Answer policy questions with RAG (meaning-based search). Falls back to keyword search if RAG fails."""
+    try:
+        return rag.search_policy(query)
+    except Exception:
+        return search_policy_keyword(query)
+
+
+def search_reviews(query: str, provider_id: str = "") -> dict:
+    """Find what customers say about providers (RAG over the reviews)."""
+    try:
+        return rag.search_reviews(query, provider_id)
+    except Exception as e:
+        return {"ok": False, "error": f"Review search is unavailable right now: {e}"}
