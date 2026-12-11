@@ -1,18 +1,20 @@
 # api.py - FastAPI backend: the same Sahulat agent, but as a web API.
 # Run with:  uvicorn api:app --reload      then open http://127.0.0.1:8000/docs
+import base64
 import re
 import sqlite3
 import uuid
 from typing import Optional
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pydantic import BaseModel, Field
 
 from agent import graph                      # the LangGraph agent we already built
 from db import DB_PATH, save_message
+from voice_agent import voice_turn
 
 app = FastAPI(title="Sahulat Agent API", version="1.0",
               description="Booking assistant and support agent for Sahulat, with human approval.")
@@ -46,6 +48,12 @@ class AgentReply(BaseModel):
     reply: str
     tool_trace: list[ToolStep]
     pending_actions: list[PendingAction]      # not empty = waiting for approval
+
+
+class VoiceReply(AgentReply):
+    transcript: str                            # what the agent heard
+    audio_base64: str                          # the spoken answer (mp3, base64)
+    warning: Optional[str] = None
 
 
 # ---------- helpers ----------
@@ -121,6 +129,23 @@ def approve(req: ApproveRequest):
     if answer.reply:
         save_message(req.session_id, "agent", answer.reply)
     return answer
+
+
+@app.post("/voice", response_model=VoiceReply)
+def voice(audio: UploadFile = File(...), session_id: Optional[str] = Form(None),
+          language: Optional[str] = Form(None), gender: str = Form("female")):
+    """Send a recording (wav, mp3, webm...). Get back the transcript, the answer and an mp3 of the answer."""
+    if language not in (None, "", "en", "ur") or gender not in ("female", "male"):
+        raise HTTPException(422, "language must be 'en' or 'ur' (or empty); gender must be 'female' or 'male'.")
+    data = audio.file.read()
+    if not data or len(data) > 10_000_000:
+        raise HTTPException(422, "Audio is empty or larger than 10 MB.")
+    session_id = session_id or str(uuid.uuid4())
+    out = voice_turn(session_id, data, language or None, gender)
+    base = build_reply(session_id)
+    return VoiceReply(session_id=session_id, reply=out["reply"] or base.reply, tool_trace=base.tool_trace,
+                      pending_actions=base.pending_actions, transcript=out["transcript"],
+                      audio_base64=base64.b64encode(out["audio"]).decode(), warning=out["warning"])
 
 
 @app.get("/bookings")

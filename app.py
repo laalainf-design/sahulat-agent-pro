@@ -9,7 +9,7 @@ import pandas as pd
 import streamlit as st
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-st.set_page_config(page_title="Sahulat Agent", page_icon="🟢", layout="wide")
+st.set_page_config(page_title="your Everyday Assistant", page_icon="🟢", layout="wide")
 
 # On Streamlit Cloud the key lives in "Secrets"; copy it to an environment variable.
 try:
@@ -73,6 +73,9 @@ EXAMPLES = [
     ("📜 Refund policy", "What is your cancellation and refund policy?"),
 ]
 
+# Only these tables may be counted (the name goes into SQL, so it must never come from outside).
+COUNTABLE_TABLES = {"bookings", "tickets", "tool_calls", "messages"}
+
 
 def valid_input(text: str):
     """Check bad input BEFORE calling the LLM (saves time and money)."""
@@ -101,16 +104,21 @@ def run_graph(graph_input, config):
         return False
 
 
-def read_table(sql):
+def read_table(sql, params=()):
+    """Run a SELECT. Always pass the session id in params so a user only sees their own rows."""
     try:
         with sqlite3.connect(DB_PATH) as con:
-            return pd.read_sql_query(sql, con)
+            return pd.read_sql_query(sql, con, params=params)
     except Exception:
         return pd.DataFrame()
 
 
 def count(table):
-    df = read_table(f"SELECT COUNT(*) AS n FROM {table}")
+    """Count only the rows that belong to the current chat session."""
+    if table not in COUNTABLE_TABLES:
+        return 0
+    df = read_table(f"SELECT COUNT(*) AS n FROM {table} WHERE session = ?",
+                    (st.session_state.thread_id,))
     return int(df["n"][0]) if not df.empty else 0
 
 
@@ -150,7 +158,7 @@ with st.sidebar:
             st.session_state.queued = text
             st.rerun()
     st.markdown("---")
-    st.markdown("**Live database**")
+    st.markdown("**Your data (this chat)**")
     c1, c2 = st.columns(2)
     c1.markdown(f'<div class="stat"><b>{count("bookings")}</b><span>bookings</span></div>', unsafe_allow_html=True)
     c2.markdown(f'<div class="stat"><b>{count("tickets")}</b><span>tickets</span></div>', unsafe_allow_html=True)
@@ -188,7 +196,7 @@ if prompt:
         st.rerun()
 
 # ------------------------------------------------------------------ tabs
-tab_chat, tab_voice, tab_hist, tab_arch = st.tabs(["💬 Chat", "🎙️ Voice", "🗂️ History", "🧩 Architecture"])
+tab_chat, tab_voice, tab_hist, = st.tabs(["💬 Chat", "🎙️ Voice", "🗂️ History"])
 
 with tab_chat:
     left, right = st.columns([3, 2], gap="large")
@@ -211,7 +219,7 @@ with tab_chat:
             st.warning(st.session_state.notice, icon="⚠️")
 
         if pending:   # the graph is paused before a sensitive tool: ask the customer
-            calls = messages[-1].tool_calls
+            calls = getattr(messages[-1], "tool_calls", None) or []
             for c in calls:
                 args = "<br>".join(f"<b>{html.escape(str(k))}:</b> {html.escape(str(v))}" for k, v in c["args"].items())
                 action = "Confirm this booking?" if c["name"] == "create_booking" else "Open this support ticket?"
@@ -308,46 +316,22 @@ with tab_voice:
                     "- Then answer the confirmation with *\"yes\"* or *\"haan\"*.")
 
 with tab_hist:
+    # Every query below is filtered by the current session, so nobody sees another user's data.
+    sid_h = (st.session_state.thread_id,)
+    st.caption("Only the data of your current chat is shown here.")
     st.markdown("#### Saved bookings")
-    st.dataframe(read_table("SELECT id, customer_name, provider_id, slot, status, time FROM bookings ORDER BY id DESC"),
+    st.dataframe(read_table("SELECT id, customer_name, provider_id, slot, status, time FROM bookings "
+                            "WHERE session = ? ORDER BY id DESC", sid_h),
                  width="stretch", hide_index=True)
     st.markdown("#### Support tickets")
-    st.dataframe(read_table("SELECT id, booking_id, issue, priority, status, time FROM tickets ORDER BY id DESC"),
+    st.dataframe(read_table("SELECT id, booking_id, issue, priority, status, time FROM tickets "
+                            "WHERE session = ? ORDER BY id DESC", sid_h),
                  width="stretch", hide_index=True)
     st.markdown("#### Tool call log")
-    st.dataframe(read_table("SELECT id, tool, args, ok, time FROM tool_calls ORDER BY id DESC LIMIT 100"),
+    st.dataframe(read_table("SELECT id, tool, args, ok, time FROM tool_calls "
+                            "WHERE session = ? ORDER BY id DESC LIMIT 100", sid_h),
                  width="stretch", hide_index=True)
     st.markdown("#### Conversation log (inputs and results)")
-    st.dataframe(read_table("SELECT id, role, text, time FROM messages ORDER BY id DESC LIMIT 100"),
+    st.dataframe(read_table("SELECT id, role, text, time FROM messages "
+                            "WHERE session = ? ORDER BY id DESC LIMIT 100", sid_h),
                  width="stretch", hide_index=True)
-
-ARCH = """
-digraph G {
-  rankdir=LR; bgcolor="transparent"; nodesep=0.35; ranksep=0.5;
-  node [shape=box, style="rounded,filled", fillcolor="#E6F4F1", color="#0F766E", fontname="Helvetica", fontsize=11];
-  edge [color="#5B7470", fontname="Helvetica", fontsize=9];
-  U [label="Customer", shape=oval, fillcolor="#FFFFFF"];
-  UI [label="Streamlit UI"];
-  V [label="Input check", shape=diamond, fillcolor="#FFF7E0", color="#F59E0B"];
-  G [label="LangGraph agent", fillcolor="#BFE9E2"];
-  L [label="Groq LLM\n(tool calling)", fillcolor="#FFFFFF"];
-  S [label="Safe tools\nsearch_providers, get_slots\nsearch_policy, lookup_booking"];
-  A [label="Human approval", shape=diamond, fillcolor="#FFF7E0", color="#F59E0B"];
-  W [label="Sensitive tools\ncreate_booking, create_ticket"];
-  D [label="Sahulat data\nCSV, XLSX, FAQ", shape=cylinder, fillcolor="#FFFFFF"];
-  DB [label="SQLite\nbookings, tickets,\ntool_calls, messages", shape=cylinder, fillcolor="#FFFFFF"];
-  T [label="tickets.csv", shape=note, fillcolor="#FFFFFF"];
-  E [label="Friendly error\nmessage", fillcolor="#FEE2E2", color="#991B1B"];
-  U -> UI; UI -> V; V -> UI [label="bad input", style=dashed];
-  V -> G [label="ok"]; G -> L [dir=both];
-  G -> S; S -> D; S -> DB [label="log"];
-  G -> A; A -> W [label="approved"]; A -> G [label="rejected", style=dashed];
-  W -> DB; W -> T;
-  G -> E [label="API failure", style=dashed]; E -> UI [style=dashed];
-}
-"""
-with tab_arch:
-    st.markdown("#### System architecture")
-    st.graphviz_chart(ARCH, width="stretch")
-    st.markdown("#### LangGraph flow (auto-generated from the code)")
-    st.code(graph.get_graph().draw_mermaid(), language="text")

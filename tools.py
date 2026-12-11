@@ -125,7 +125,7 @@ def lookup_booking(booking_id: str) -> dict:
 
 def create_ticket(booking_id: str, issue: str, priority: str = "Normal") -> dict:
     """Open a support ticket for a human agent. Saved in SQLite and in tickets.csv."""
-    from db import connect, init_db, now
+    from db import DB_PATH, connect, init_db, now
     init_db()
     if not issue or len(issue.strip()) < 5:
         return {"ok": False, "error": "Please describe the issue (at least a few words)."}
@@ -138,7 +138,7 @@ def create_ticket(booking_id: str, issue: str, priority: str = "Normal") -> dict
     # automation: also append the ticket to a csv file that the support team can open
     new_row = pd.DataFrame([{"ticket_id": ticket_id, "booking_id": booking_id.strip().upper(),
                              "issue": issue.strip(), "priority": priority, "status": "Open", "time": now()}])
-    csv_path = Path(__file__).parent / "tickets.csv"
+    csv_path = DB_PATH.parent / "tickets.csv"   # same folder as the database
     new_row.to_csv(csv_path, mode="a", header=not csv_path.exists(), index=False)
     return {"ok": True, "ticket_id": ticket_id, "priority": priority, "status": "Open"}
 
