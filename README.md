@@ -1,6 +1,6 @@
 # Sahulat Agent
 
-**Live demo:** _add the Streamlit Cloud link here after deploying_
+**Live demo:** https://sahulat-agent-pro-c7jwfwy8qwencqjfcdfeuk.streamlit.app/
 
 Sahulat Agent is an AI assistant for the proposed Sahulat super app. Customers talk to it by **text or voice** (English, Urdu, Roman Urdu), and it does real work with tools instead of only answering:
 
